@@ -202,32 +202,74 @@ def initial_setup_and_push(
             return SyncResult(ok=False, message=commit_res.stderr.strip(), error_type="git")
 
     head_hash = get_head_hash(folder)
-    if not head_hash:
-        return SyncResult(
-            ok=True,
-            message="Connected repository (folder is empty; waiting for first file).",
-            commit_hash=None,
-            files_changed=0,
-        )
-
     try:
         with git_auth_env() as env:
+            if not head_hash:
+                ls_res = _run_git(
+                    folder, ["ls-remote", "--heads", "origin", branch], env=env
+                )
+                if ls_res.returncode == 0 and ls_res.stdout.strip():
+                    fetch_res = _run_git(folder, ["fetch", "origin", branch], env=env)
+                    if fetch_res.returncode == 0:
+                        _run_git(
+                            folder, ["checkout", "-B", branch, f"origin/{branch}"]
+                        )
+                        return SyncResult(
+                            ok=True,
+                            message="Connected repository and pulled initial remote files.",
+                            commit_hash=get_head_hash(folder),
+                            files_changed=0,
+                        )
+                return SyncResult(
+                    ok=True,
+                    message="Connected repository (folder is empty; waiting for first file).",
+                    commit_hash=None,
+                    files_changed=0,
+                )
+
             push_res = _run_git(folder, ["push", "-u", "origin", branch], env=env)
             if push_res.returncode != 0:
                 err = (push_res.stderr or push_res.stdout).strip()
                 err_type = _classify_git_error(err)
-                if "rejected" in err.lower() or "fetch first" in err.lower():
+                if (
+                    "rejected" in err.lower()
+                    or "fetch first" in err.lower()
+                    or "non-fast-forward" in err.lower()
+                ):
                     pull_res = _run_git(
                         folder, ["pull", "--rebase", "origin", branch], env=env
                     )
                     if pull_res.returncode != 0:
                         _run_git(folder, ["rebase", "--abort"])
-                        return SyncResult(
-                            ok=False,
-                            message="Remote has conflicting commits. Please resolve manually.",
-                            error_type="conflict",
+                        fetch_res = _run_git(folder, ["fetch", "origin", branch], env=env)
+                        if fetch_res.returncode != 0:
+                            return SyncResult(
+                                ok=False,
+                                message=(fetch_res.stderr or fetch_res.stdout).strip(),
+                                error_type=_classify_git_error(fetch_res.stderr),
+                            )
+                        merge_res = _run_git(
+                            folder,
+                            [
+                                "merge",
+                                f"origin/{branch}",
+                                "--allow-unrelated-histories",
+                                "--no-edit",
+                            ],
                         )
-                    push_retry = _run_git(folder, ["push", "-u", "origin", branch], env=env)
+                        if merge_res.returncode != 0:
+                            _run_git(folder, ["merge", "--abort"])
+                            return SyncResult(
+                                ok=False,
+                                message=(
+                                    "Remote and local both modified the same files "
+                                    "(e.g. README.md or .gitignore). Please resolve manually."
+                                ),
+                                error_type="conflict",
+                            )
+                    push_retry = _run_git(
+                        folder, ["push", "-u", "origin", branch], env=env
+                    )
                     if push_retry.returncode == 0:
                         return SyncResult(
                             ok=True,

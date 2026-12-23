@@ -1,8 +1,10 @@
+
 """SQLite database manager for projects, sync history, and app settings."""
 
 from __future__ import annotations
 
 import os
+import sys
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -14,25 +16,46 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def get_app_data_dir() -> Path:
+    """Return persistent data directory next to the EXE or project root."""
+
+    if getattr(sys, "frozen", False):
+        # Running as a packaged PyInstaller executable
+        base_dir = Path(sys.executable).resolve().parent
+    else:
+        # Running from Python source
+        base_dir = Path(__file__).resolve().parent.parent
+
+    data_dir = base_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    return data_dir
+
+
 class Database:
     """Thread-safe SQLite wrapper for Auto GitHub Sync."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
+
         if db_path is None:
-            base_dir = Path(__file__).resolve().parent.parent / "data"
-            base_dir.mkdir(parents=True, exist_ok=True)
-            db_path = base_dir / "autosync.db"
+            db_path = get_app_data_dir() / "autosync.db"
         else:
-            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            db_path = Path(db_path)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
 
         self.db_path = str(db_path)
         self._lock = threading.Lock()
+
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn = sqlite3.connect(
+            self.db_path,
+            check_same_thread=False
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+
         return conn
 
     def _init_schema(self) -> None:
@@ -61,7 +84,8 @@ class Database:
                     files_changed INTEGER DEFAULT 0,
                     status TEXT NOT NULL,
                     message TEXT,
-                    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+                    FOREIGN KEY (project_id)
+                        REFERENCES projects(id) ON DELETE CASCADE
                 );
 
                 CREATE TABLE IF NOT EXISTS settings (
@@ -74,17 +98,21 @@ class Database:
     def add_project(
         self, folder_path: str, repo_url: str, branch: str = "main"
     ) -> int:
+
         norm_path = os.path.normpath(os.path.abspath(folder_path))
         name = Path(norm_path).name or norm_path
         now = _utc_now_iso()
+
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO projects (name, folder_path, repo_url, branch, status, created_at)
+                INSERT INTO projects
+                    (name, folder_path, repo_url, branch, status, created_at)
                 VALUES (?, ?, ?, ?, 'active', ?)
                 """,
                 (name, norm_path, repo_url.strip(), branch.strip() or "main", now),
             )
+
             return int(cur.lastrowid)
 
     def get_projects(self) -> list[dict[str, Any]]:
@@ -92,6 +120,7 @@ class Database:
             rows = conn.execute(
                 "SELECT * FROM projects ORDER BY id DESC"
             ).fetchall()
+
             return [dict(r) for r in rows]
 
     def get_project(self, project_id: int) -> dict[str, Any] | None:
@@ -99,6 +128,7 @@ class Database:
             row = conn.execute(
                 "SELECT * FROM projects WHERE id = ?", (project_id,)
             ).fetchone()
+
             return dict(row) if row else None
 
     def update_project_status(
@@ -117,7 +147,9 @@ class Database:
     def update_project_sync(
         self, project_id: int, commit_hash: str | None, sync_time: str | None = None
     ) -> None:
+
         ts = sync_time or _utc_now_iso()
+
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
@@ -130,7 +162,9 @@ class Database:
 
     def remove_project(self, project_id: int) -> None:
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+            conn.execute(
+                "DELETE FROM projects WHERE id = ?", (project_id,)
+            )
 
     def add_history(
         self,
@@ -141,22 +175,28 @@ class Database:
         commit_hash: str | None = None,
         files_changed: int = 0,
     ) -> int:
+
         now = _utc_now_iso()
+
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO sync_history
-                    (project_id, timestamp, action, commit_hash, files_changed, status, message)
+                    (project_id, timestamp, action, commit_hash,
+                     files_changed, status, message)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (project_id, now, action, commit_hash, files_changed, status, message),
             )
+
             return int(cur.lastrowid)
 
     def get_history(
         self, project_id: int | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
+
         with self._lock, self._connect() as conn:
+
             if project_id is not None:
                 rows = conn.execute(
                     """
@@ -169,6 +209,7 @@ class Database:
                     """,
                     (project_id, limit),
                 ).fetchall()
+
             else:
                 rows = conn.execute(
                     """
@@ -180,21 +221,28 @@ class Database:
                     """,
                     (limit,),
                 ).fetchall()
+
             return [dict(r) for r in rows]
 
-    def get_setting(self, key: str, default: str | None = None) -> str | None:
+    def get_setting(
+        self, key: str, default: str | None = None
+    ) -> str | None:
+
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = ?", (key,)
             ).fetchone()
+
             return str(row["value"]) if row else default
 
     def set_setting(self, key: str, value: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO settings (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                INSERT INTO settings (key, value)
+                VALUES (?, ?)
+                ON CONFLICT(key)
+                DO UPDATE SET value = excluded.value
                 """,
                 (key, value),
             )

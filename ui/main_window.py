@@ -27,6 +27,7 @@ from core.auth import clear_credentials, get_credentials, save_credentials, veri
 from core.db import Database
 from core.git_engine import SyncResult, initial_setup_and_push
 from core.watcher import SyncManager
+from ui.repository_dialog import CreateRepositoryDialog, ManageRepositoriesDialog
 from ui.tray import create_app_icon
 
 
@@ -161,8 +162,25 @@ class MainWindow(QMainWindow):
         header.addWidget(token_btn)
         main_layout.addLayout(header)
 
-        # Connect New Project Group
-        connect_box = QGroupBox("Connect Local Folder to GitHub Repository")
+        # GitHub Repository Manager Bar
+        repo_mgr_row = QHBoxLayout()
+        create_repo_btn = QPushButton("Create New Repository")
+        create_repo_btn.setStyleSheet(
+            "background-color: #16A34A; color: white; font-weight: bold; padding: 6px 14px;"
+        )
+        create_repo_btn.clicked.connect(self._open_create_repo_dialog)
+
+        manage_repo_btn = QPushButton("Manage Existing Repositories")
+        manage_repo_btn.clicked.connect(self._open_manage_repos_dialog)
+
+        repo_mgr_row.addWidget(QLabel("GitHub Repository Manager:"))
+        repo_mgr_row.addWidget(create_repo_btn)
+        repo_mgr_row.addWidget(manage_repo_btn)
+        repo_mgr_row.addStretch()
+        main_layout.addLayout(repo_mgr_row)
+
+        # Connect Existing Repository Group
+        connect_box = QGroupBox("Connect Existing Repository to Local Folder")
         connect_layout = QVBoxLayout(connect_box)
 
         row1 = QHBoxLayout()
@@ -243,6 +261,37 @@ class MainWindow(QMainWindow):
         dlg = TokenDialog(self)
         if dlg.exec():
             self._refresh_auth_badge()
+
+    def _ensure_token_configured(self) -> bool:
+        username, token = get_credentials()
+        if username and token:
+            return True
+        QMessageBox.information(
+            self,
+            "GitHub Token Required",
+            "Please configure your GitHub Personal Access Token first.",
+        )
+        self._open_token_dialog()
+        username, token = get_credentials()
+        return bool(username and token)
+
+    def _open_create_repo_dialog(self) -> None:
+        if not self._ensure_token_configured():
+            return
+        dlg = CreateRepositoryDialog(self.db, self.sync_manager, self)
+        dlg.project_connected.connect(self._on_repo_dialog_connected)
+        dlg.exec()
+
+    def _open_manage_repos_dialog(self) -> None:
+        if not self._ensure_token_configured():
+            return
+        dlg = ManageRepositoriesDialog(self)
+        dlg.exec()
+
+    def _on_repo_dialog_connected(self) -> None:
+        self._refresh_projects()
+        self._refresh_history()
+        self.tray.notify("Repository Connected", "New repository connected and auto-syncing.")
 
     def _browse_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Select Project Folder")
