@@ -1,6 +1,12 @@
 # Automated GitHub Sync default exclusions
 .env
 .env.*
+*token*
+*.pat
+*secret*
+credentials.json
+*.pem
+*.key
 __pycache__/
 *.py[cod]
 venv/
