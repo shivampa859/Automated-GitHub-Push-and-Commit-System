@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.auth import get_credentials, git_auth_env
+from core.llm_commit import generate_commit_message
 
 DEFAULT_GITIGNORE = """# Automated GitHub Sync default exclusions
 .env
@@ -320,6 +321,10 @@ def sync_changes(folder_path: str | Path, branch: str = "main") -> SyncResult:
     add_res = _run_git(folder, ["add", "-A"])
     if add_res.returncode != 0:
         return SyncResult(ok=False, message=add_res.stderr.strip(), error_type="git")
+
+    diff_res = _run_git(folder, ["diff", "--cached", "--unified=2"])
+    diff_text = diff_res.stdout if diff_res.returncode == 0 else status_res.stdout
+    commit_msg = generate_commit_message(diff_text, fallback_msg=commit_msg)
 
     commit_res = _run_git(folder, ["commit", "-m", commit_msg])
     if commit_res.returncode != 0:

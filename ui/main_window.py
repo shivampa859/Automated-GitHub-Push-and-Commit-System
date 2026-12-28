@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -26,6 +28,14 @@ from PySide6.QtWidgets import (
 from core.auth import clear_credentials, get_credentials, save_credentials, verify_github_token
 from core.db import Database
 from core.git_engine import SyncResult, initial_setup_and_push
+from core.llm_commit import (
+    DEFAULT_MODELS,
+    clear_ai_api_key,
+    get_ai_api_key,
+    get_ai_settings,
+    save_ai_api_key,
+    save_ai_settings,
+)
 from core.watcher import SyncManager
 from ui.repository_dialog import CreateRepositoryDialog, ManageRepositoriesDialog
 from ui.tray import create_app_icon
@@ -117,6 +127,108 @@ class TokenDialog(QDialog):
         self.accept()
 
 
+class AICommitDialog(QDialog):
+    """Compact dialog for configuring LLM API key and model for auto commit titles."""
+
+    def __init__(self, db: Database, parent=None) -> None:
+        super().__init__(parent)
+        self.db = db
+        self.setWindowTitle("AI Commit Title Settings")
+        self.setMinimumWidth(460)
+
+        layout = QVBoxLayout(self)
+        info = QLabel(
+            "Optionally use an LLM (Gemini or OpenAI) to generate short descriptive "
+            "commit titles from your code diff. Falls back to file counts if disabled or offline."
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        settings = get_ai_settings(self.db)
+        self.enable_check = QCheckBox("Enable AI-generated commit titles")
+        self.enable_check.setChecked(settings["enabled"])
+        layout.addWidget(self.enable_check)
+
+        form = QFormLayout()
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItems(["Gemini", "OpenAI"])
+        self.provider_combo.setCurrentText(settings["provider"])
+        self.provider_combo.currentTextChanged.connect(self._on_provider_changed)
+        form.addRow("Provider:", self.provider_combo)
+
+        self.model_input = QLineEdit(settings["model"])
+        form.addRow("Model:", self.model_input)
+
+        key_row = QHBoxLayout()
+        self.key_input = QLineEdit()
+        self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_input.setPlaceholderText("Paste your LLM API key...")
+        existing_key = get_ai_api_key()
+        if existing_key:
+            self.key_input.setText(existing_key)
+
+        self.eye_btn = QPushButton("👁")
+        self.eye_btn.setCheckable(True)
+        self.eye_btn.setFixedWidth(36)
+        self.eye_btn.setToolTip("Show / Hide API Key")
+        self.eye_btn.toggled.connect(self._toggle_key_visibility)
+
+        key_row.addWidget(self.key_input, 1)
+        key_row.addWidget(self.eye_btn)
+        form.addRow("API Key:", key_row)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        clear_btn = buttons.addButton("Clear Key", QDialogButtonBox.ButtonRole.ResetRole)
+        clear_btn.clicked.connect(self._on_clear)
+        buttons.accepted.connect(self._on_save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_provider_changed(self, provider: str) -> None:
+        self.model_input.setText(DEFAULT_MODELS.get(provider, ""))
+
+    def _toggle_key_visibility(self, visible: bool) -> None:
+        self.key_input.setEchoMode(
+            QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+        )
+
+    def _on_clear(self) -> None:
+        clear_ai_api_key()
+        self.key_input.clear()
+        self.enable_check.setChecked(False)
+        save_ai_settings(
+            False,
+            self.provider_combo.currentText(),
+            self.model_input.text().strip(),
+            self.db,
+        )
+        QMessageBox.information(self, "Key Cleared", "AI API key removed.")
+
+    def _on_save(self) -> None:
+        enabled = self.enable_check.isChecked()
+        key = self.key_input.text().strip()
+        if enabled and not key:
+            QMessageBox.warning(
+                self,
+                "Missing API Key",
+                "Please enter an API key or uncheck 'Enable AI-generated commit titles'.",
+            )
+            return
+        if key:
+            save_ai_api_key(key)
+        save_ai_settings(
+            enabled,
+            self.provider_combo.currentText(),
+            self.model_input.text().strip(),
+            self.db,
+        )
+        QMessageBox.information(self, "Saved", "AI commit settings saved securely.")
+        self.accept()
+
+
 class MainWindow(QMainWindow):
     """Primary dashboard for connecting folders, controlling sync, and viewing history."""
 
@@ -160,6 +272,10 @@ class MainWindow(QMainWindow):
         token_btn = QPushButton("GitHub Token Settings")
         token_btn.clicked.connect(self._open_token_dialog)
         header.addWidget(token_btn)
+
+        ai_btn = QPushButton("AI Commit Key")
+        ai_btn.clicked.connect(self._open_ai_dialog)
+        header.addWidget(ai_btn)
         main_layout.addLayout(header)
 
         # GitHub Repository Manager Bar
@@ -261,6 +377,10 @@ class MainWindow(QMainWindow):
         dlg = TokenDialog(self)
         if dlg.exec():
             self._refresh_auth_badge()
+
+    def _open_ai_dialog(self) -> None:
+        dlg = AICommitDialog(self.db, self)
+        dlg.exec()
 
     def _ensure_token_configured(self) -> bool:
         username, token = get_credentials()
