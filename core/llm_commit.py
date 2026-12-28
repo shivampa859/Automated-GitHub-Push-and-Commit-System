@@ -15,7 +15,7 @@ from core.db import Database
 AI_KEY_ENTRY = "ai_commit_api_key"
 DEFAULT_PROVIDER = "Gemini"
 DEFAULT_MODELS = {
-    "Gemini": "gemini-2.5-flash",
+    "Gemini": "gemini-flash-latest",
     "OpenAI": "gpt-4o-mini",
 }
 
@@ -159,7 +159,13 @@ def generate_commit_message(
         if provider == "OpenAI":
             title = _call_openai(api_key, model, prompt)
         else:
-            title = _call_gemini(api_key, model, prompt)
+            try:
+                title = _call_gemini(api_key, model, prompt)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404 and model != DEFAULT_MODELS["Gemini"]:
+                    title = _call_gemini(api_key, DEFAULT_MODELS["Gemini"], prompt)
+                else:
+                    raise
 
         return title or fallback_msg
     except (urllib.error.URLError, urllib.error.HTTPError, KeyError, IndexError, ValueError):
