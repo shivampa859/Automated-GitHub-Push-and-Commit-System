@@ -166,9 +166,3 @@ Automated GitHub Push and Commit System/
 - **Default Exclusions:** If a connected folder has no `.gitignore`, the app generates one excluding `.env`, `.env.*`, `__pycache__/`, `*.py[cod]`, `venv/`, `.venv/`, `node_modules/`, `.DS_Store`, `Thumbs.db`, and `*.log`. Watchdog also ignores `.git/`, temporary swap files (`*.tmp`, `*.swp`, `~$*`), and virtual environments.
 - **Network Failures:** Failed pushes due to timeouts or offline state are logged and automatically retried with exponential backoff (`30s`, `60s`, `120s`, capped at `300s`).
 - **Merge Conflicts & Safe Initial Connect:** When connecting a local folder to a newly created repo with an initial commit, `core/git_engine.py` safely fetches and merges/rebases without overwriting local or remote files. If a conflict occurs, sync is paused and a tray notification alerts you.
-
----
-
-## Message by Me
-
-Message by me.
