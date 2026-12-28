@@ -15,7 +15,7 @@ from core.db import Database
 AI_KEY_ENTRY = "ai_commit_api_key"
 DEFAULT_PROVIDER = "Gemini"
 DEFAULT_MODELS = {
-    "Gemini": "gemini-flash-latest",
+    "Gemini": "gemini-flash-lite-latest",
     "OpenAI": "gpt-4o-mini",
 }
 
@@ -78,7 +78,7 @@ def _clean_title(raw: str) -> str:
     return line
 
 
-def _call_gemini(api_key: str, model: str, prompt: str, timeout: int = 8) -> str:
+def _call_gemini(api_key: str, model: str, prompt: str, timeout: int = 20) -> str:
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent?key={api_key}"
@@ -101,7 +101,7 @@ def _call_gemini(api_key: str, model: str, prompt: str, timeout: int = 8) -> str
     return _clean_title(text)
 
 
-def _call_openai(api_key: str, model: str, prompt: str, timeout: int = 8) -> str:
+def _call_openai(api_key: str, model: str, prompt: str, timeout: int = 20) -> str:
     url = "https://api.openai.com/v1/chat/completions"
     payload = {
         "model": model,
