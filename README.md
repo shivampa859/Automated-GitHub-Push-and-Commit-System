@@ -168,8 +168,3 @@ Automated GitHub Push and Commit System/
 - **Merge Conflicts & Safe Initial Connect:** When connecting a local folder to a newly created repo with an initial commit, `core/git_engine.py` safely fetches and merges/rebases without overwriting local or remote files. If a conflict occurs, sync is paused and a tray notification alerts you.
 
 
----
-
-## Message
-
-How are you man?
